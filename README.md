@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/banner.png" width="100%"></p>
+
 # RAG with LangChain — Arabic & English News Q&A
 
 A retrieval-augmented question-answering pipeline over live news pages: multilingual embeddings, a Pinecone vector index, Cohere reranking, and an LLM that answers in the question's language with numbered source citations.

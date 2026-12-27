@@ -46,18 +46,19 @@ RAG_With_Langchain/
 
 ## Pipeline
 
-```
-web pages
-    ↓
-WebBaseLoader → RecursiveCharacterTextSplitter (800 chars, 100 overlap)
-    ↓
-Cohere embed-multilingual-v3.0 (1024-d) → Pinecone (cosine)
-    ↓
-question → similarity search (k = 12)
-    ↓
-Cohere rerank-multilingual-v3.0 (top 4)
-    ↓
-LLM (gpt-4o-mini) → answer + [n] citations
+```mermaid
+flowchart LR
+    subgraph Ingestion
+        U[news URLs] --> L[WebBaseLoader] --> S[800-char chunks<br/>100 overlap]
+        S --> E[Cohere embed<br/>multilingual-v3] --> P[(Pinecone)]
+    end
+    subgraph Question
+        Q[question AR / EN] --> R[top-12 similarity search]
+        P --> R
+        R --> K[Cohere rerank → top 4]
+        K --> G[gpt-4o-mini<br/>answer + citations]
+    end
+    style K fill:#6a3fb5,color:#fff
 ```
 
 **Why rerank:** vector search finds chunks that are *similar* to the question; a cross-encoder reranker reads the question and each chunk together and scores how well the chunk *answers* it. Retrieving wide (12) and reranking narrow (4) keeps the context short and relevant.

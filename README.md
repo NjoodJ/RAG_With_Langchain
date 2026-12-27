@@ -1,54 +1,119 @@
-# RAG with Langchain
-This Python script utilizes various libraries to create a conversational AI model that can retrieve and summarize information from specified web pages. The model leverages OpenAI's APIs, Cohere for embeddings, and Pinecone for vector storage, allowing it to answer questions about specific topics, such as the weather in Riyadh or recent news events.
+# RAG with LangChain — Arabic & English News Q&A
+
+A retrieval-augmented question-answering pipeline over live news pages: multilingual embeddings, a Pinecone vector index, Cohere reranking, and an LLM that answers in the question's language with numbered source citations.
 
 <p align="center">
   <img width="600" height="200" src=https://github.com/user-attachments/assets/8f28fa9b-fa55-421a-9f40-942454f6b8ab>
 </p>
 
-## Dependencies
-Install required packages using pip:
+---
 
-* tiktoken
-* openai
-* tqdm
-* pinecone-client
-* langchain
+## Overview
 
-### You can install them using pip:
+The pipeline answers questions such as *"ماهو الطقس في الرياض؟"* or *"What was discussed about cybersecurity at the Riyadh forum?"* from pages it has indexed, and shows which pages each answer came from.
+
+It runs in two steps:
+
+1. **Ingestion** — load web pages → clean whitespace → split into overlapping chunks → embed with Cohere `embed-multilingual-v3.0` → store in Pinecone. Chunk IDs are content hashes, so re-running ingestion does not create duplicates.
+2. **Question answering** — retrieve the top 12 chunks → rerank with Cohere `rerank-multilingual-v3.0` → keep the top 4 → answer with the LLM, citing `[1]`, `[2]`, …, or say the answer is not in the sources.
+
+---
+
+## Project Structure
+
+```
+RAG_With_Langchain/
+│
+├── app.py
+├── rag_chain.py
+├── ingest.py
+├── prompts.py
+├── config.py
+├── requirements.txt
+├── .env.example
+└── README.md
+```
+
+| File | Purpose |
+|------|---------|
+| `ingest.py` | Load, chunk, embed and index pages |
+| `rag_chain.py` | `NewsRAG`: retrieve → rerank → answer, with short chat history |
+| `prompts.py` | Answering rules: context only, same language, cite sources |
+| `app.py` | CLI: one question, the example questions, or interactive chat |
+| `config.py` | Models, chunking, retrieval sizes, source URLs |
+
+---
+
+## Pipeline
+
+```
+web pages
+    ↓
+WebBaseLoader → RecursiveCharacterTextSplitter (800 chars, 100 overlap)
+    ↓
+Cohere embed-multilingual-v3.0 (1024-d) → Pinecone (cosine)
+    ↓
+question → similarity search (k = 12)
+    ↓
+Cohere rerank-multilingual-v3.0 (top 4)
+    ↓
+LLM (gpt-4o-mini) → answer + [n] citations
+```
+
+**Why rerank:** vector search finds chunks that are *similar* to the question; a cross-encoder reranker reads the question and each chunk together and scores how well the chunk *answers* it. Retrieving wide (12) and reranking narrow (4) keeps the context short and relevant.
+
+---
+
+## Environment Variables
+
+Create a `.env` file (see `.env.example`):
+
+```env
+OPENAI_API_KEY=your_openai_api_key
+COHERE_API_KEY=your_cohere_api_key
+PINECONE_API_KEY=your_pinecone_api_key
+
+OPENAI_MODEL=gpt-4o-mini
+PINECONE_INDEX=news-rag
+```
+
+API keys are read from the environment only; none are stored in the code.
+
+---
+
+## Installation & Running
 
 ```bash
-pip install tiktoken openai tqdm pinecone-client langchain
+conda create -n news-rag python=3.11 -y
+conda activate news-rag
+
+pip install -r requirements.txt
+
+python ingest.py
+
+python app.py
 ```
-## Configuration
-Before running the script, you'll need to set up your API keys for the following services:
 
-* OpenAI: For language model access.
-* Cohere: For text embeddings.
-* Pinecone: For vector storage.
+---
 
-Replace the placeholders in the script with your actual API keys:
+## CLI Runner
 
 ```bash
-cohere_api_key = 'YOUR_COHERE_API_KEY'
-openai_api_key = 'YOUR_OPENAI_API_KEY'
-pinecone_api_key = 'YOUR_PINECONE_API_KEY'
-```
-## Usage
-* Input URLs: The script is initialized with a list of URLs to scrape information from. You can modify the urls list to include any pages you want to retrieve data from.
-* Loading Data: The WebBaseLoader is used to load data from the specified URLs. This data is then processed and split into manageable chunks.
-* Embeddings and Vector Store: Cohere embeddings are created for the documents, which are then stored in Pinecone.
-* Retrieval Chain: A conversational retrieval chain is established, allowing the model to answer questions based on the retrieved documents.
-* Querying: You can query the model by modifying the query1, query2, and query3 variables with your desired questions.
+python ingest.py
 
-## Example Queries
-The script includes example queries that demonstrate how to interact with the model:
-```python
-query1 = "ماهو الطقس في الرياض"  # Arabic: What is the weather in Riyadh?
-query2 = "What is the summary of the discussion of cybersecurity issues at the Riyadh forum?"
-query3 = "بماذا تعاهد ولي العهد مع بوتين عن منظمة الاوبك ؟"  # Arabic: What did the Crown Prince promise Putin regarding OPEC?
+python ingest.py https://example.com/article-1 https://example.com/article-2
+
+python app.py "ماهو الطقس في الرياض؟"
+
+python app.py --chat
 ```
+
+---
+
 ## Example Output
-The results of the queries are printed out in the console. Each query will return a response based on the retrieved context from the web documents.
+
+From the original version of this project:
+
 ```
 Q: ماهو الطقس في الرياض؟
 A: من المتوقع أن يكون الطقس حارًا جدًا هذا الأسبوع مع درجات حرارة تتراوح بين 43 و46 درجة مئوية.
@@ -57,22 +122,28 @@ Q: What is the summary of the discussion of cybersecurity issues?
 A: The Riyadh forum addressed key cybersecurity challenges including AI risks, national infrastructure protection, and GCC-wide collaboration.
 ```
 
+News pages change daily, so answers depend on when ingestion was run.
+
 <p align="center">
   <img width="1000" height="110" src=https://github.com/user-attachments/assets/381994ef-3dc3-4cb9-be79-2f3e503d8b12>
 </p>
 
+---
+
+## Tech Stack
+
+| Component | Technology |
+|-----------|-----------|
+| Orchestration | LangChain (LCEL) |
+| Embeddings | Cohere `embed-multilingual-v3.0` |
+| Vector store | Pinecone (serverless) |
+| Reranking | Cohere `rerank-multilingual-v3.0` |
+| LLM | OpenAI `gpt-4o-mini` |
+| Loading | `WebBaseLoader` + BeautifulSoup |
+
+---
+
 ## Notes
-Ensure that the APIs are accessible and that your network allows outbound connections to the respective services.
-The script is designed to provide conversational capabilities, so feel free to expand the queries or modify the templates to fit your needs.
 
-
-
-
-
-
-
-
-
-
-
-
+- Some news sites block automated loading or change their layout; check the chunk count printed by `ingest.py`.
+- The answer prompt forbids answering outside the retrieved context, so an empty or stale index produces "not found" answers rather than invented ones.
